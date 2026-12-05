@@ -26,10 +26,7 @@ def clean_ansi(s):
     s = re.sub(r'\x1b\][^\x07]*(?:\x07|\x1b\\)', '', s)
     s = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', s)
     s = re.sub(r'\x1b[@-_]', '', s)
-    return ''.join(
-        c for c in s
-        if c in '\n\r\t' or ord(c) >= 32
-    )
+    return ''.join(c for c in s if c in '\n\r\t' or ord(c) >= 32)
 
 
 class MainWindow(QMainWindow):
@@ -41,11 +38,8 @@ class MainWindow(QMainWindow):
 
         self.base = base_dir()
         self.exe = self.base / 'antumbra.exe'
-
-        # Native Windows process
         self.proc = None
 
-        # Monitor process without blocking GUI
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(300)
         self.poll_timer.timeout.connect(self.check_process)
@@ -55,9 +49,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(root)
 
         heading = QLabel('PENUMBRA')
-        heading.setStyleSheet(
-            'font-size:24px;font-weight:700'
-        )
+        heading.setStyleSheet('font-size:24px;font-weight:700')
 
         layout.addWidget(heading)
         layout.addWidget(
@@ -85,13 +77,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(files)
 
         opts = QHBoxLayout()
-
         opts.addWidget(QLabel('Backend'))
 
         self.backend = QComboBox()
-        self.backend.addItems([
-            'auto', 'usb', 'libusb', 'serial'
-        ])
+        self.backend.addItems(['auto', 'usb', 'libusb', 'serial'])
         opts.addWidget(self.backend)
 
         opts.addWidget(QLabel('DA log'))
@@ -125,9 +114,7 @@ class MainWindow(QMainWindow):
         ]):
             grid.addWidget(b, i // 3, i % 3)
 
-        self.pgpt.clicked.connect(
-            lambda: self.run_cmd('pgpt')
-        )
+        self.pgpt.clicked.connect(lambda: self.run_cmd('pgpt'))
         self.scatter.clicked.connect(self.run_scatter)
         self.read.clicked.connect(self.run_read)
         self.write.clicked.connect(self.run_write)
@@ -136,9 +123,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(group)
 
         self.partition = QLineEdit()
-        self.partition.setPlaceholderText(
-            'Partition name, e.g. boot'
-        )
+        self.partition.setPlaceholderText('Partition name, e.g. boot')
 
         layout.addWidget(QLabel('Partition'))
         layout.addWidget(self.partition)
@@ -152,7 +137,6 @@ class MainWindow(QMainWindow):
         db = QPushButton('Browse…')
         db.clicked.connect(self.pick_dest)
         drow.addWidget(db)
-
         layout.addLayout(drow)
 
         self.source = QLineEdit()
@@ -164,7 +148,6 @@ class MainWindow(QMainWindow):
         sb = QPushButton('Browse…')
         sb.clicked.connect(self.pick_source)
         srow.addWidget(sb)
-
         layout.addLayout(srow)
 
         bar = QHBoxLayout()
@@ -172,16 +155,14 @@ class MainWindow(QMainWindow):
         bar.addStretch()
 
         clear = QPushButton('Clear')
-        clear.clicked.connect(
-            lambda: self.console.clear()
-        )
+        clear.clicked.connect(lambda: self.console.clear())
         bar.addWidget(clear)
 
         self.stop = QPushButton('Stop')
         self.stop.clicked.connect(self.stop_proc)
         self.stop.setEnabled(False)
-
         bar.addWidget(self.stop)
+
         layout.addLayout(bar)
 
         self.console = QPlainTextEdit()
@@ -190,7 +171,6 @@ class MainWindow(QMainWindow):
             'background:#111827;color:#e5e7eb;'
             'font-family:Consolas;font-size:10pt'
         )
-
         layout.addWidget(self.console, 1)
 
         self.set_busy(False)
@@ -210,10 +190,7 @@ class MainWindow(QMainWindow):
 
         e = QLineEdit()
         b = QPushButton('Browse…')
-
-        b.clicked.connect(
-            lambda: self.pick_file(e, filt)
-        )
+        b.clicked.connect(lambda: self.pick_file(e, filt))
 
         row.addWidget(e)
         row.addWidget(b)
@@ -225,7 +202,6 @@ class MainWindow(QMainWindow):
         p, _ = QFileDialog.getOpenFileName(
             self, 'Select file', '', f
         )
-
         if p:
             e.setText(p)
 
@@ -233,7 +209,6 @@ class MainWindow(QMainWindow):
         p, _ = QFileDialog.getSaveFileName(
             self, 'Save partition', ''
         )
-
         if p:
             self.dest.setText(p)
 
@@ -241,12 +216,11 @@ class MainWindow(QMainWindow):
         self.pick_file(self.source, 'All files (*)')
 
     # --------------------------------------------------
-    # GUI console
+    # Console
     # --------------------------------------------------
 
     def log(self, s):
         s = clean_ansi(str(s))
-
         if s:
             self.console.moveCursor(
                 self.console.textCursor().End
@@ -270,7 +244,6 @@ class MainWindow(QMainWindow):
             ('--auth', self.auth)
         ]:
             value = e.text().strip()
-
             if value:
                 a += [flag, value]
 
@@ -280,7 +253,7 @@ class MainWindow(QMainWindow):
         return a
 
     # --------------------------------------------------
-    # Execute through real CMD console
+    # Execute through CMD
     # --------------------------------------------------
 
     def run_cmd(self, cmd, extra=None):
@@ -298,7 +271,6 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # Validate DA for GPT operation
         if cmd == 'pgpt':
             da_path = self.da.text().strip()
 
@@ -316,11 +288,7 @@ class MainWindow(QMainWindow):
                 )
                 return
 
-        args = (
-            [cmd]
-            + list(extra or [])
-            + self.common_args()
-        )
+        args = [cmd] + list(extra or []) + self.common_args()
 
         if cmd == 'pgpt':
             args.append('--usb-log')
@@ -329,29 +297,26 @@ class MainWindow(QMainWindow):
             'COMSPEC',
             r'C:\Windows\System32\cmd.exe'
         )
-        
-        # Build quoted Antumbra command
-        antumbra_command = subprocess.list2cmdline(
-            [str(self.exe)] + args
+
+        # Build direct CMD command using CALL
+        command = (
+            f'call "{self.exe}" '
+            + subprocess.list2cmdline(args)
         )
 
-        # Outer quotes are required by CMD /S /C
-        command_for_cmd = '"' + antumbra_command + '"'
-
-        
-
-        cmd_args = [comspec,
+        cmd_args = [
+            comspec,
             '/D',
-            '/S',
             '/K',
-            command_for_cmd]
+            command
+        ]
 
-        self.log('> Starting Antumbra in a separate CMD console...\n')
-
+        self.log(
+            '> Starting Antumbra in a separate CMD console...\n'
+        )
         self.log(f'> Operation: {cmd}\n')
+        self.log(f'> Command: {command}\n')
 
-        self.log(f'COMMAND: {cmd_args}\n')
-        
         try:
             self.proc = subprocess.Popen(
                 cmd_args,
@@ -361,28 +326,18 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             self.proc = None
-
-            self.log(
-                f'[Launch error: {e}]\n'
-            )
+            self.log(f'[Launch error: {e}]\n')
 
             QMessageBox.critical(
-                self,
-                'Launch error',
-                str(e)
+                self, 'Launch error', str(e)
             )
             return
 
         self.set_busy(True)
         self.poll_timer.start()
 
-        self.log(
-            f'[CMD started: PID {self.proc.pid}]\n'
-        )
-
-        self.log(
-            '[Antumbra output is displayed in the CMD window.]\n'
-        )
+        self.log(f'[CMD started: PID {self.proc.pid}]\n')
+        self.log('[Antumbra output is displayed in CMD window.]\n')
 
     # --------------------------------------------------
     # Operations
@@ -395,7 +350,6 @@ class MainWindow(QMainWindow):
             '',
             'Scatter (*.txt);;All files (*)'
         )
-
         if p:
             self.run_cmd('scatter', [p])
 
@@ -464,16 +418,13 @@ class MainWindow(QMainWindow):
             return
 
         self.poll_timer.stop()
-
-        self.log(
-            f'\n[CMD finished: exit code {code}]\n'
-        )
+        self.log(f'\n[CMD finished: exit code {code}]\n')
 
         self.proc = None
         self.set_busy(False)
 
     # --------------------------------------------------
-    # Stop process and child processes
+    # Stop
     # --------------------------------------------------
 
     def stop_proc(self):
@@ -485,29 +436,18 @@ class MainWindow(QMainWindow):
             return
 
         pid = self.proc.pid
-
-        self.log(
-            '[Stopping Antumbra and child processes...]\n'
-        )
+        self.log('[Stopping Antumbra and child processes...]\n')
 
         try:
             subprocess.run(
-                [
-                    'taskkill',
-                    '/PID', str(pid),
-                    '/T',
-                    '/F'
-                ],
+                ['taskkill', '/PID', str(pid), '/T', '/F'],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW,
                 check=False
             )
-
         except Exception as e:
-            self.log(
-                f'[Stop error: {e}]\n'
-            )
+            self.log(f'[Stop error: {e}]\n')
 
         self.check_process()
 
