@@ -340,22 +340,18 @@ class MainWindow(QMainWindow):
 
         
 
-        cmd_args = [
-            comspec,
+        cmd_args = [comspec,
             '/D',
             '/S',
             '/K',
-            command_for_cmd
-        ]
+            command_for_cmd]
 
-        self.log(
-            '> Starting Antumbra in a separate CMD console...\n'
-        )
+        self.log('> Starting Antumbra in a separate CMD console...\n')
 
-        self.log(
-            f'> Operation: {cmd}\n'
-        )
+        self.log(f'> Operation: {cmd}\n')
 
+        self.log(f'COMMAND: {cmd_args}\n')
+        
         try:
             self.proc = subprocess.Popen(
                 cmd_args,
