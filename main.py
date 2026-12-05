@@ -1,97 +1,628 @@
-import os, re, sys
+
+import os
+import re
+import sys
 from pathlib import Path
+
 from PyQt5.QtCore import QProcess
-from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QPlainTextEdit, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QPlainTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
 
 def base_dir():
-    return Path(sys._MEIPASS) if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS') else Path(__file__).resolve().parent
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
 
-def clean_ansi(s):
-    s = re.sub(r'\x1b\][^\x07]*(?:\x07|\x1b\\)', '', s)
-    s = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', s)
-    s = re.sub(r'\x1b[@-_]', '', s)
-    return ''.join(c for c in s if c in '\n\r\t' or ord(c) >= 32)
+    return Path(__file__).resolve().parent
+
+
+def clean_ansi(text):
+    """Remove ANSI terminal escape sequences."""
+    text = re.sub(r"\x1B\[[0-?]*[ -/]*[@-~]", "", text)
+    text = re.sub(r"\x1B\][^\x07]*(?:\x07|\x1B\\)", "", text)
+    text = re.sub(r"\x1B[@-_]", "", text)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+    return text
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('PenumbraGUI v2'); self.resize(900, 680)
-        self.base = base_dir(); self.exe = self.base / 'antumbra.exe'
-        self.proc = QProcess(self); self.proc.setWorkingDirectory(str(self.base))
-        self.proc.readyReadStandardOutput.connect(self.read_out); self.proc.readyReadStandardError.connect(self.read_err)
-        self.proc.finished.connect(self.finished); self.proc.errorOccurred.connect(self.proc_error)
-        root = QWidget(); self.setCentralWidget(root); layout = QVBoxLayout(root)
-        heading = QLabel('PENUMBRA'); heading.setStyleSheet('font-size:24px;font-weight:700')
-        layout.addWidget(heading); layout.addWidget(QLabel('MediaTek utility • Antumbra CLI backend'))
-        files = QGroupBox('Connection files'); form = QFormLayout(files)
-        self.da = self.file_row(form, 'DA file', 'DA files (*.bin *.xml);;All files (*)')
-        self.pl = self.file_row(form, 'Preloader', 'Preloader (*.bin);;All files (*)')
-        self.auth = self.file_row(form, 'Auth file', 'Auth (*.auth *.bin);;All files (*)')
-        layout.addWidget(files)
-        opts = QHBoxLayout(); opts.addWidget(QLabel('Backend')); self.backend = QComboBox(); self.backend.addItems(['auto','usb','libusb','serial']); opts.addWidget(self.backend)
-        opts.addWidget(QLabel('DA log')); self.level = QComboBox(); self.level.addItems(['info','debug','trace','warning','error','fatal']); opts.addWidget(self.level)
-        self.verbose = QCheckBox('Verbose'); opts.addWidget(self.verbose); opts.addStretch(); layout.addLayout(opts)
-        group = QGroupBox('Operations'); grid = QGridLayout(group)
-        self.pgpt = QPushButton('Read GPT'); self.scatter = QPushButton('Flash scatter'); self.read = QPushButton('Read partition'); self.write = QPushButton('Write partition'); self.erase = QPushButton('Erase partition')
-        for i,b in enumerate([self.pgpt,self.scatter,self.read,self.write,self.erase]): grid.addWidget(b,i//3,i%3)
-        self.pgpt.clicked.connect(lambda: self.run_cmd('pgpt'))
-        self.scatter.clicked.connect(self.run_scatter); self.read.clicked.connect(self.run_read); self.write.clicked.connect(self.run_write); self.erase.clicked.connect(self.run_erase)
-        layout.addWidget(group)
-        self.partition = QLineEdit(); self.partition.setPlaceholderText('Partition name, e.g. boot'); layout.addWidget(QLabel('Partition')); layout.addWidget(self.partition)
-        self.dest = QLineEdit(); self.dest.setPlaceholderText('Read output file'); drow=QHBoxLayout(); drow.addWidget(self.dest); db=QPushButton('Browse…'); db.clicked.connect(self.pick_dest); drow.addWidget(db); layout.addLayout(drow)
-        self.source = QLineEdit(); self.source.setPlaceholderText('Image/file to write'); srow=QHBoxLayout(); srow.addWidget(self.source); sb=QPushButton('Browse…'); sb.clicked.connect(self.pick_source); srow.addWidget(sb); layout.addLayout(srow)
-        bar=QHBoxLayout(); bar.addWidget(QLabel('Console')); bar.addStretch(); clear=QPushButton('Clear'); clear.clicked.connect(lambda:self.console.clear()); bar.addWidget(clear); self.stop=QPushButton('Stop'); self.stop.clicked.connect(self.stop_proc); self.stop.setEnabled(False); bar.addWidget(self.stop); layout.addLayout(bar)
-        self.console=QPlainTextEdit(); self.console.setReadOnly(True); self.console.setStyleSheet('background:#111827;color:#e5e7eb;font-family:Consolas;font-size:10pt'); layout.addWidget(self.console,1)
-        self.set_busy(False); self.log(f'PenumbraGUI v2 ready. Antumbra: {self.exe}')
-    def file_row(self, form, label, filt):
-        w=QWidget(); row=QHBoxLayout(w); row.setContentsMargins(0,0,0,0); e=QLineEdit(); b=QPushButton('Browse…'); b.clicked.connect(lambda:self.pick_file(e,filt)); row.addWidget(e); row.addWidget(b); form.addRow(label,w); return e
-    def pick_file(self,e,f):
-        p,_=QFileDialog.getOpenFileName(self,'Select file','',f)
-        if p:e.setText(p)
-    def pick_dest(self):
-        p,_=QFileDialog.getSaveFileName(self,'Save partition','')
-        if p:self.dest.setText(p)
-    def pick_source(self): self.pick_file(self.source,'All files (*)')
-    def log(self,s):
-        s=clean_ansi(str(s))
-        if s:self.console.moveCursor(self.console.textCursor().End); self.console.insertPlainText(s); self.console.ensureCursorVisible()
-    def common_args(self):
-        a=['--backend',self.backend.currentText(),'--log-level',self.level.currentText()]
-        for flag,e in [('--da',self.da),('--pl',self.pl),('--auth',self.auth)]:
-            if e.text().strip():a += [flag,e.text().strip()]
-        if self.verbose.isChecked():a.append('--verbose')
-        return a
-    def run_cmd(self,cmd,extra=None):
-        if self.proc.state()!=QProcess.NotRunning: QMessageBox.warning(self,'Busy','A command is already running.'); return
-        if not self.exe.is_file(): QMessageBox.critical(self,'Antumbra missing',f'Not found: {self.exe}'); return
-        args=[cmd]+list(extra or [])+self.common_args()
-        self.log('> antumbra.exe '+' '.join('"'+x+'"' if ' ' in x else x for x in args)+'\n')
-        self.proc.setProgram(str(self.exe)); self.proc.setArguments(args); self.proc.start(); self.set_busy(True)
-    def run_scatter(self):
-        p,_=QFileDialog.getOpenFileName(self,'Select scatter file','','Scatter (*.txt);;All files (*)')
-        if p:self.run_cmd('scatter',[p])
-    def run_read(self):
-        p,d=self.partition.text().strip(),self.dest.text().strip()
-        if not p or not d: QMessageBox.warning(self,'Input required','Enter partition and output file.'); return
-        self.run_cmd('read-flash',[p,d])
-    def run_write(self):
-        p,f=self.partition.text().strip(),self.source.text().strip()
-        if not p or not Path(f).is_file(): QMessageBox.warning(self,'Input required','Enter partition and choose an existing file.'); return
-        if QMessageBox.question(self,'Confirm write',f'Write {f} to partition {p}?')==QMessageBox.Yes:self.run_cmd('write-flash',[p,f])
-    def run_erase(self):
-        p=self.partition.text().strip()
-        if not p: QMessageBox.warning(self,'Input required','Enter partition name.'); return
-        if QMessageBox.warning(self,'Confirm erase',f'Erase partition {p}? This can destroy data.',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:self.run_cmd('erase',[p])
-    def read_out(self): self.log(bytes(self.proc.readAllStandardOutput()).decode('utf-8',errors='replace'))
-    def read_err(self): self.log(bytes(self.proc.readAllStandardError()).decode('utf-8',errors='replace'))
-    def finished(self,code,status): self.read_out(); self.read_err(); self.log(f'\n[Process finished: exit code {code}]\n'); self.set_busy(False)
-    def proc_error(self,e):
-        self.log(f'[Process error: {self.proc.errorString()}]\n')
-        if e==QProcess.FailedToStart:self.set_busy(False)
-    def stop_proc(self):
-        if self.proc.state()!=QProcess.NotRunning:self.proc.kill(); self.log('[Termination requested]\n')
-    def set_busy(self,b):
-        for x in [self.pgpt,self.scatter,self.read,self.write,self.erase]:x.setEnabled(not b)
-        self.stop.setEnabled(b)
+        super().__init__()
 
-if __name__=='__main__':
-    app=QApplication(sys.argv); w=MainWindow(); w.show(); sys.exit(app.exec_())
+        self.setWindowTitle("PenumbraGUI v2")
+        self.resize(950, 720)
+
+        self.base = base_dir()
+        self.exe = self.base / "antumbra.exe"
+
+        self.proc = QProcess(self)
+        self.proc.setWorkingDirectory(str(self.base))
+
+        self.proc.readyReadStandardOutput.connect(self.read_out)
+        self.proc.readyReadStandardError.connect(self.read_err)
+        self.proc.finished.connect(self.finished)
+        self.proc.errorOccurred.connect(self.proc_error)
+
+        self.build_ui()
+
+    # ---------------------------------------------------------
+    # UI
+    # ---------------------------------------------------------
+
+    def build_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        main_layout = QVBoxLayout(central)
+
+        title = QLabel("PenumbraGUI v2")
+        title.setStyleSheet(
+            "font-size: 22px; font-weight: bold; padding: 5px;"
+        )
+        main_layout.addWidget(title)
+
+        subtitle = QLabel("MediaTek Flash Tool - Antumbra Engine")
+        subtitle.setStyleSheet("color: gray;")
+        main_layout.addWidget(subtitle)
+
+        # -----------------------------------------------------
+        # File configuration
+        # -----------------------------------------------------
+
+        files_group = QGroupBox("File Configuration")
+        files_layout = QFormLayout(files_group)
+
+        self.da = self.file_row(
+            files_layout,
+            "Download Agent (DA)",
+            "DA files (*.bin *.xml);;All files (*)"
+        )
+
+        self.pl = self.file_row(
+            files_layout,
+            "Preloader",
+            "Preloader (*.bin);;All files (*)"
+        )
+
+        self.auth = self.file_row(
+            files_layout,
+            "Authentication",
+            "Auth files (*.auth *.bin);;All files (*)"
+        )
+
+        main_layout.addWidget(files_group)
+
+        # -----------------------------------------------------
+        # Device options
+        # -----------------------------------------------------
+
+        options_group = QGroupBox("Device Options")
+        options_layout = QGridLayout(options_group)
+
+        options_layout.addWidget(QLabel("Backend"), 0, 0)
+
+        self.backend = QComboBox()
+        self.backend.addItems([
+            "auto",
+            "usb",
+            "libusb",
+            "serial"
+        ])
+        options_layout.addWidget(self.backend, 0, 1)
+
+        options_layout.addWidget(QLabel("DA Log Level"), 0, 2)
+
+        self.level = QComboBox()
+        self.level.addItems([
+            "debug",
+            "info",
+            "trace",
+            "warning",
+            "error",
+            "fatal"
+        ])
+        self.level.setCurrentText("debug")
+        options_layout.addWidget(self.level, 0, 3)
+
+        self.verbose = QCheckBox("Verbose output")
+        options_layout.addWidget(self.verbose, 1, 0, 1, 2)
+
+        main_layout.addWidget(options_group)
+
+        # -----------------------------------------------------
+        # Flash operations
+        # -----------------------------------------------------
+
+        operations_group = QGroupBox("Operations")
+        operations_layout = QGridLayout(operations_group)
+
+        self.pgpt = QPushButton("Read GPT")
+        self.pgpt.clicked.connect(
+            lambda: self.run_cmd("pgpt")
+        )
+        operations_layout.addWidget(self.pgpt, 0, 0)
+
+        self.scatter_file = self.file_row(
+            None,
+            "",
+            "Scatter files (*.txt *.xml);;All files (*)"
+        )
+
+        self.scatter = QPushButton("Flash Scatter")
+        self.scatter.clicked.connect(self.flash_scatter)
+
+        operations_layout.addWidget(self.scatter_file, 1, 0)
+        operations_layout.addWidget(self.scatter, 1, 1)
+
+        # Read partition
+        self.read_partition = QLineEdit()
+        self.read_partition.setPlaceholderText("Partition name")
+
+        self.read_output = QLineEdit()
+        self.read_output.setPlaceholderText("Output file")
+
+        read_output_button = QPushButton("Browse")
+        read_output_button.clicked.connect(self.select_read_output)
+
+        read_row = QHBoxLayout()
+        read_row.addWidget(self.read_output)
+        read_row.addWidget(read_output_button)
+
+        read_widget = QWidget()
+        read_widget.setLayout(read_row)
+
+        self.read_button = QPushButton("Read Partition")
+        self.read_button.clicked.connect(self.read_partition_cmd)
+
+        operations_layout.addWidget(self.read_partition, 2, 0)
+        operations_layout.addWidget(read_widget, 2, 1)
+        operations_layout.addWidget(self.read_button, 2, 2)
+
+        # Write partition
+        self.write_partition = QLineEdit()
+        self.write_partition.setPlaceholderText("Partition name")
+
+        self.write_file = self.file_row(
+            None,
+            "",
+            "Image files (*.bin *.img);;All files (*)"
+        )
+
+        self.write_button = QPushButton("Write Partition")
+        self.write_button.clicked.connect(self.write_partition_cmd)
+
+        operations_layout.addWidget(self.write_partition, 3, 0)
+        operations_layout.addWidget(self.write_file, 3, 1)
+        operations_layout.addWidget(self.write_button, 3, 2)
+
+        # Erase partition
+        self.erase_partition = QLineEdit()
+        self.erase_partition.setPlaceholderText("Partition name")
+
+        self.erase_button = QPushButton("Erase Partition")
+        self.erase_button.clicked.connect(self.erase_partition_cmd)
+
+        operations_layout.addWidget(self.erase_partition, 4, 0)
+        operations_layout.addWidget(self.erase_button, 4, 1)
+
+        main_layout.addWidget(operations_group)
+
+        # -----------------------------------------------------
+        # Console
+        # -----------------------------------------------------
+
+        console_group = QGroupBox("Antumbra Output")
+        console_layout = QVBoxLayout(console_group)
+
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setStyleSheet(
+            "font-family: Consolas, monospace;"
+            "font-size: 10pt;"
+        )
+
+        console_layout.addWidget(self.output)
+
+        console_buttons = QHBoxLayout()
+
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.clicked.connect(self.output.clear)
+
+        self.stop_button = QPushButton("Stop Process")
+        self.stop_button.clicked.connect(self.stop_process)
+        self.stop_button.setEnabled(False)
+
+        console_buttons.addWidget(self.clear_button)
+        console_buttons.addStretch()
+        console_buttons.addWidget(self.stop_button)
+
+        console_layout.addLayout(console_buttons)
+
+        main_layout.addWidget(console_group, 1)
+
+        # -----------------------------------------------------
+        # Status
+        # -----------------------------------------------------
+
+        self.status = QLabel("Ready")
+        self.status.setStyleSheet(
+            "padding: 5px; color: gray;"
+        )
+        main_layout.addWidget(self.status)
+
+    # ---------------------------------------------------------
+    # File selector helper
+    # ---------------------------------------------------------
+
+    def file_row(self, form, label, file_filter):
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        edit = QLineEdit()
+        edit.setPlaceholderText("Select file...")
+        button = QPushButton("Browse")
+
+        button.clicked.connect(
+            lambda: self.select_file(edit, file_filter)
+        )
+
+        layout.addWidget(edit)
+        layout.addWidget(button)
+
+        if form is not None:
+            form.addRow(label, container)
+
+        return edit
+
+    def select_file(self, edit, file_filter):
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select File",
+            str(self.base),
+            file_filter
+        )
+
+        if filename:
+            edit.setText(filename)
+
+    def select_read_output(self):
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Partition",
+            str(self.base),
+            "Binary files (*.bin);;All files (*)"
+        )
+
+        if filename:
+            self.read_output.setText(filename)
+
+    # ---------------------------------------------------------
+    # Command arguments
+    # ---------------------------------------------------------
+
+    def common_args(self):
+        args = [
+            "--backend",
+            self.backend.currentText(),
+            "--log-level",
+            self.level.currentText()
+        ]
+
+        for flag, edit in [
+            ("--da", self.da),
+            ("--pl", self.pl),
+            ("--auth", self.auth)
+        ]:
+            value = edit.text().strip()
+
+            if value:
+                args.extend([flag, value])
+
+        if self.verbose.isChecked():
+            args.append("--verbose")
+
+        return args
+
+    # ---------------------------------------------------------
+    # Run Antumbra
+    # ---------------------------------------------------------
+
+    def run_cmd(self, cmd, extra=None):
+        if self.proc.state() != QProcess.NotRunning:
+            QMessageBox.warning(
+                self,
+                "Busy",
+                "A command is already running."
+            )
+            return
+
+        if not self.exe.is_file():
+            QMessageBox.critical(
+                self,
+                "Antumbra Missing",
+                f"Not found:\n{self.exe}"
+            )
+            return
+
+        # Read GPT requires a valid DA file.
+        if cmd == "pgpt":
+            da_path = self.da.text().strip()
+
+            if not da_path:
+                QMessageBox.warning(
+                    self,
+                    "DA Required",
+                    "Pilih file Download Agent terlebih dahulu."
+                )
+                return
+
+            if not Path(da_path).is_file():
+                QMessageBox.critical(
+                    self,
+                    "DA Not Found",
+                    f"File DA tidak ditemukan:\n{da_path}"
+                )
+                return
+
+        args = [cmd] + list(extra or []) + self.common_args()
+
+        # Enable USB diagnostics for GPT reading.
+        if cmd == "pgpt":
+            args.append("--usb-log")
+
+        command_text = "antumbra.exe " + " ".join(
+            '"' + arg + '"' if " " in arg else arg
+            for arg in args
+        )
+
+        self.log("> " + command_text + "\n")
+
+        self.proc.setProgram(str(self.exe))
+        self.proc.setArguments(args)
+        self.proc.start()
+
+        self.set_busy(True)
+
+    # ---------------------------------------------------------
+    # Operation handlers
+    # ---------------------------------------------------------
+
+    def flash_scatter(self):
+        scatter_path = self.scatter_file.text().strip()
+
+        if not scatter_path:
+            QMessageBox.warning(
+                self,
+                "Scatter Required",
+                "Pilih file scatter terlebih dahulu."
+            )
+            return
+
+        if not Path(scatter_path).is_file():
+            QMessageBox.critical(
+                self,
+                "Scatter Not Found",
+                f"File tidak ditemukan:\n{scatter_path}"
+            )
+            return
+
+        self.run_cmd("scatter", [scatter_path])
+
+    def read_partition_cmd(self):
+        partition = self.read_partition.text().strip()
+        output = self.read_output.text().strip()
+
+        if not partition or not output:
+            QMessageBox.warning(
+                self,
+                "Missing Information",
+                "Isi nama partition dan output file."
+            )
+            return
+
+        self.run_cmd(
+            "read-flash",
+            [partition, output]
+        )
+
+    def write_partition_cmd(self):
+        partition = self.write_partition.text().strip()
+        filename = self.write_file.text().strip()
+
+        if not partition or not filename:
+            QMessageBox.warning(
+                self,
+                "Missing Information",
+                "Isi nama partition dan pilih file image."
+            )
+            return
+
+        if not Path(filename).is_file():
+            QMessageBox.critical(
+                self,
+                "File Not Found",
+                f"File tidak ditemukan:\n{filename}"
+            )
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Confirm Write",
+            f"Write file to partition '{partition}'?\n\n"
+            "This operation can overwrite existing data.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        self.run_cmd(
+            "write-flash",
+            [partition, filename]
+        )
+
+    def erase_partition_cmd(self):
+        partition = self.erase_partition.text().strip()
+
+        if not partition:
+            QMessageBox.warning(
+                self,
+                "Missing Partition",
+                "Masukkan nama partition."
+            )
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Confirm Erase",
+            f"Erase partition '{partition}'?\n\n"
+            "This operation cannot be undone.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        self.run_cmd(
+            "erase",
+            [partition]
+        )
+
+    # ---------------------------------------------------------
+    # Process output
+    # ---------------------------------------------------------
+
+    def log(self, text):
+        text = clean_ansi(text)
+
+        if text:
+            self.output.moveCursor(
+                self.output.textCursor().End
+            )
+            self.output.insertPlainText(text)
+            self.output.ensureCursorVisible()
+
+    def read_out(self):
+        data = bytes(
+            self.proc.readAllStandardOutput()
+        )
+
+        if data:
+            self.log(
+                data.decode("utf-8", errors="replace")
+            )
+
+    def read_err(self):
+        data = bytes(
+            self.proc.readAllStandardError()
+        )
+
+        if data:
+            self.log(
+                data.decode("utf-8", errors="replace")
+            )
+
+    # ---------------------------------------------------------
+    # Process state
+    # ---------------------------------------------------------
+
+    def set_busy(self, busy):
+        self.pgpt.setEnabled(not busy)
+        self.scatter.setEnabled(not busy)
+        self.read_button.setEnabled(not busy)
+        self.write_button.setEnabled(not busy)
+        self.erase_button.setEnabled(not busy)
+
+        self.stop_button.setEnabled(busy)
+
+        self.status.setText(
+            "Antumbra is running..." if busy else "Ready"
+        )
+
+    def finished(self, exit_code, exit_status):
+        self.read_out()
+        self.read_err()
+
+        self.log(
+            f"\n[Process finished: exit code {exit_code}]\n"
+        )
+
+        if exit_code == 0:
+            self.status.setText("Completed successfully")
+        else:
+            self.status.setText(
+                f"Process failed (exit code {exit_code})"
+            )
+
+        self.set_busy(False)
+
+    def proc_error(self, error):
+        self.log(
+            f"\n[QProcess error: {self.proc.errorString()}]\n"
+        )
+
+        if self.proc.state() == QProcess.NotRunning:
+            self.set_busy(False)
+
+    def stop_process(self):
+        if self.proc.state() != QProcess.NotRunning:
+            self.proc.kill()
+            self.log("\n[Process terminated by user]\n")
+
+    # ---------------------------------------------------------
+    # Close event
+    # ---------------------------------------------------------
+
+    def closeEvent(self, event):
+        if self.proc.state() != QProcess.NotRunning:
+            answer = QMessageBox.question(
+                self,
+                "Process Running",
+                "Antumbra is still running. Close anyway?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
+
+            self.proc.kill()
+
+        event.accept()
+
+
+# -------------------------------------------------------------
+# Application entry point
+# -------------------------------------------------------------
+
+def main():
+    app = QApplication(sys.argv)
+
+    window = MainWindow()
+    window.show()
+
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    main()
