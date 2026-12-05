@@ -325,6 +325,11 @@ class MainWindow(QMainWindow):
         if cmd == 'pgpt':
             args.append('--usb-log')
 
+        comspec = os.environ.get(
+            'COMSPEC',
+            r'C:\Windows\System32\cmd.exe'
+        )
+        
         # Build quoted Antumbra command
         antumbra_command = subprocess.list2cmdline(
             [str(self.exe)] + args
@@ -333,16 +338,13 @@ class MainWindow(QMainWindow):
         # Outer quotes are required by CMD /S /C
         command_for_cmd = '"' + antumbra_command + '"'
 
-        comspec = os.environ.get(
-            'COMSPEC',
-            r'C:\Windows\System32\cmd.exe'
-        )
+        
 
         cmd_args = [
             comspec,
             '/D',
             '/S',
-            '/C',
+            '/K',
             command_for_cmd
         ]
 
