@@ -5,7 +5,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from PyQt5.QtCore import QProcess
+from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
@@ -42,20 +42,22 @@ class MainWindow(QMainWindow):
         self.base = base_dir()
         self.exe = self.base / 'antumbra.exe'
 
-        self.proc = QProcess(self)
-        self.proc.setWorkingDirectory(str(self.base))
+        # Native Windows process
+        self.proc = None
 
-        self.proc.readyReadStandardOutput.connect(self.read_out)
-        self.proc.readyReadStandardError.connect(self.read_err)
-        self.proc.finished.connect(self.finished)
-        self.proc.errorOccurred.connect(self.proc_error)
+        # Monitor process without blocking GUI
+        self.poll_timer = QTimer(self)
+        self.poll_timer.setInterval(300)
+        self.poll_timer.timeout.connect(self.check_process)
 
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
 
         heading = QLabel('PENUMBRA')
-        heading.setStyleSheet('font-size:24px;font-weight:700')
+        heading.setStyleSheet(
+            'font-size:24px;font-weight:700'
+        )
 
         layout.addWidget(heading)
         layout.addWidget(
@@ -170,7 +172,9 @@ class MainWindow(QMainWindow):
         bar.addStretch()
 
         clear = QPushButton('Clear')
-        clear.clicked.connect(lambda: self.console.clear())
+        clear.clicked.connect(
+            lambda: self.console.clear()
+        )
         bar.addWidget(clear)
 
         self.stop = QPushButton('Stop')
@@ -237,7 +241,7 @@ class MainWindow(QMainWindow):
         self.pick_file(self.source, 'All files (*)')
 
     # --------------------------------------------------
-    # Console
+    # GUI console
     # --------------------------------------------------
 
     def log(self, s):
@@ -276,11 +280,11 @@ class MainWindow(QMainWindow):
         return a
 
     # --------------------------------------------------
-    # Execute through CMD -> Antumbra CLI
+    # Execute through real CMD console
     # --------------------------------------------------
 
     def run_cmd(self, cmd, extra=None):
-        if self.proc.state() != QProcess.NotRunning:
+        if self.proc is not None and self.proc.poll() is None:
             QMessageBox.warning(
                 self, 'Busy',
                 'A command is already running.'
@@ -294,7 +298,7 @@ class MainWindow(QMainWindow):
             )
             return
 
-        # Validate DA for GPT operation.
+        # Validate DA for GPT operation
         if cmd == 'pgpt':
             da_path = self.da.text().strip()
 
@@ -312,34 +316,75 @@ class MainWindow(QMainWindow):
                 )
                 return
 
-        args = [cmd] + list(extra or []) + self.common_args()
+        args = (
+            [cmd]
+            + list(extra or [])
+            + self.common_args()
+        )
 
         if cmd == 'pgpt':
             args.append('--usb-log')
 
-        # Build Windows command line safely.
-        command = subprocess.list2cmdline(
+        # Build quoted Antumbra command
+        antumbra_command = subprocess.list2cmdline(
             [str(self.exe)] + args
         )
 
-        cmd_args = ['/D', '/S', '/C', command]
+        # Outer quotes are required by CMD /S /C
+        command_for_cmd = '"' + antumbra_command + '"'
+
+        comspec = os.environ.get(
+            'COMSPEC',
+            r'C:\Windows\System32\cmd.exe'
+        )
+
+        cmd_args = [
+            comspec,
+            '/D',
+            '/S',
+            '/C',
+            command_for_cmd
+        ]
 
         self.log(
-            '> CMD: ' +
-            subprocess.list2cmdline(
-                ['cmd.exe'] + cmd_args
-            ) +
-            '\n'
+            '> Starting Antumbra in a separate CMD console...\n'
         )
 
-        self.proc.setProgram(
-            os.environ.get('COMSPEC', 'cmd.exe')
+        self.log(
+            f'> Operation: {cmd}\n'
         )
-        self.proc.setArguments(cmd_args)
-        self.proc.setWorkingDirectory(str(self.base))
 
-        self.proc.start()
+        try:
+            self.proc = subprocess.Popen(
+                cmd_args,
+                cwd=str(self.base),
+                creationflags=subprocess.CREATE_NEW_CONSOLE
+            )
+
+        except Exception as e:
+            self.proc = None
+
+            self.log(
+                f'[Launch error: {e}]\n'
+            )
+
+            QMessageBox.critical(
+                self,
+                'Launch error',
+                str(e)
+            )
+            return
+
         self.set_busy(True)
+        self.poll_timer.start()
+
+        self.log(
+            f'[CMD started: PID {self.proc.pid}]\n'
+        )
+
+        self.log(
+            '[Antumbra output is displayed in the CMD window.]\n'
+        )
 
     # --------------------------------------------------
     # Operations
@@ -406,51 +451,71 @@ class MainWindow(QMainWindow):
             self.run_cmd('erase', [p])
 
     # --------------------------------------------------
-    # Process output
+    # Process monitoring
     # --------------------------------------------------
 
-    def read_out(self):
-        data = bytes(self.proc.readAllStandardOutput())
+    def check_process(self):
+        if self.proc is None:
+            self.poll_timer.stop()
+            self.set_busy(False)
+            return
 
-        if data:
-            self.log(
-                data.decode('utf-8', errors='replace')
-            )
+        code = self.proc.poll()
 
-    def read_err(self):
-        data = bytes(self.proc.readAllStandardError())
+        if code is None:
+            return
 
-        if data:
-            self.log(
-                data.decode('utf-8', errors='replace')
-            )
-
-    def finished(self, code, status):
-        self.read_out()
-        self.read_err()
+        self.poll_timer.stop()
 
         self.log(
-            f'\n[Process finished: exit code {code}]\n'
+            f'\n[CMD finished: exit code {code}]\n'
         )
 
+        self.proc = None
         self.set_busy(False)
 
-    def proc_error(self, e):
-        self.log(
-            f'[Process error: {self.proc.errorString()}]\n'
-        )
-
-        if e == QProcess.FailedToStart:
-            self.set_busy(False)
-
     # --------------------------------------------------
-    # Stop and busy state
+    # Stop process and child processes
     # --------------------------------------------------
 
     def stop_proc(self):
-        if self.proc.state() != QProcess.NotRunning:
-            self.proc.kill()
-            self.log('[Termination requested]\n')
+        if self.proc is None:
+            return
+
+        if self.proc.poll() is not None:
+            self.check_process()
+            return
+
+        pid = self.proc.pid
+
+        self.log(
+            '[Stopping Antumbra and child processes...]\n'
+        )
+
+        try:
+            subprocess.run(
+                [
+                    'taskkill',
+                    '/PID', str(pid),
+                    '/T',
+                    '/F'
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                check=False
+            )
+
+        except Exception as e:
+            self.log(
+                f'[Stop error: {e}]\n'
+            )
+
+        self.check_process()
+
+    # --------------------------------------------------
+    # Busy state
+    # --------------------------------------------------
 
     def set_busy(self, b):
         for x in [
