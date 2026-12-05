@@ -1,4 +1,4 @@
-name: Build PenumbraGUI v2
+name: Build PenumbraGUI v4
 on:
   workflow_dispatch:
   push:
@@ -29,6 +29,6 @@ jobs:
         run: if (!(Test-Path 'dist/Penumbra.exe')) { throw 'Penumbra.exe not created' }
       - uses: actions/upload-artifact@v4
         with:
-          name: PenumbraGUI-v2-Windows
+          name: PenumbraGUI-v4-Windows
           path: dist/Penumbra.exe
           if-no-files-found: error
